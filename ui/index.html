@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Islamabad · AgentWeather</title>
+    <style>
+      /*STYLE*/
+    </style>
+  </head>
+  <body>
+    <div id="shell">
+      <nav id="rail"></nav>
+      <main>
+        <header>
+          <div class="row">
+            <span id="pin"></span>
+            <div>
+              <h1>Islamabad, Pakistan</h1>
+              <span id="stamp"></span>
+            </div>
+          </div>
+          <div class="row">
+            <span id="mode"></span><button id="csv">Export CSV ↓</button>
+          </div>
+        </header>
+        <div class="layout">
+          <div class="stack">
+            <section id="hero"></section>
+            <section>
+              <div class="between">
+                <h2>Hourly forecast</h2>
+                <div class="row">
+                  <span id="range"></span
+                  ><button id="prev" aria-label="Earlier hours">‹</button
+                  ><button id="next" aria-label="Later hours">›</button>
+                </div>
+              </div>
+              <div id="strip"></div>
+            </section>
+            <section id="plot">
+              <div class="between">
+                <h2>24-hour trend</h2>
+                <select id="metric" aria-label="Select trend"></select>
+              </div>
+              <div id="curve"></div>
+            </section>
+          </div>
+          <aside class="stack">
+            <section id="air"></section>
+            <section>
+              <div class="between">
+                <h2>Agent activity</h2>
+                <small>LangGraph</small>
+              </div>
+              <div id="agents"></div>
+              <button id="graph">View graph &amp; source code ›</button>
+            </section>
+            <section id="news"></section>
+          </aside>
+        </div>
+        <footer>
+          Academic forecast · All times PKT · Illustrative landscape<br /><a
+            href="https://open-meteo.com"
+            >Open-Meteo</a
+          >
+          and <a href="https://atmosphere.copernicus.eu">CAMS</a>
+          <span id="sources"></span>
+        </footer>
+      </main>
+    </div>
+    <dialog>
+      <div class="between">
+        <h2 id="title"></h2>
+        <button id="close" aria-label="Close">×</button>
+      </div>
+      <div id="content"></div>
+    </dialog>
+    <script id="data" type="application/json">
+      PAYLOAD_DATA
+    </script>
+    <script>
+      /*SCRIPT*/
+    </script>
+  </body>
+</html>

@@ -14,7 +14,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-The viewer reads latest.json when present and otherwise uses example.json. For a quick offline look, the distribution also includes OPEN_FIRST.html one folder above the repository.
+The viewer reads latest.json when present and otherwise uses example.json. For a quick offline look, the distribution also includes Islamabad_Dashboard.html in the repository root.
 
 ## Reproduce training
 
@@ -50,3 +50,18 @@ For local cloud runs install `python -m pip install "hopsworks[python]==4.8.8"` 
 - app.py is the read-only dashboard. tests/test_pipeline.py covers timing, outages and agent behaviour.
 
 The cloud path still needs verification with real accounts. The replay is an academic demonstration and must not be used for safety decisions.
+
+## Inspect the agents
+
+Open Islamabad_Dashboard.html in a browser, or run Streamlit. The HTML file is a fixed replay. Streamlit renders the same interface with latest.json when available. Run python dashboard.py to regenerate the offline copy. The landscape is an illustration of Islamabad and is independent of the forecast.
+
+Select any row under **Agent activity** and expand **Python implementation**. The viewer extracts the actual functions from weather/agents.py via the Python syntax tree. The graph button shows how LangGraph connects the nodes. These controls inspect the saved run. They do not dispatch a live job.
+
+| Panel | Function | Evidence |
+| --- | --- | --- |
+| Forecast | predict_node | Individual predictions, model and lead hour |
+| Alert | alert_node and alerts | Rule thresholds, audience guidance, validation counts |
+| Weather Report | report_node and generate | Report, API or fallback status, prompt, response and failures |
+| Drift | monitor_node and drift | KS scores, matched errors and training decision |
+
+The key icon shows secret names and Python paths. Values are never embedded. If Groq is disabled, the reporting node uses its deterministic bulletin. A training request is handled by pipeline.execute in the scheduled pipeline. A historical replay only records the decision.
