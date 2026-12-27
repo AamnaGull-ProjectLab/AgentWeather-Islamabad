@@ -1,0 +1,7 @@
+metric,actual,raised,correct,precision,recall
+aqi,362,184,127,0.6902173913043478,0.35082872928176795
+temperature,0,0,0,,
+rain,1,0,0,,0.0
+humidity,68,10,1,0.1,0.014705882352941176
+uv,0,0,0,,
+wind,0,0,0,,
