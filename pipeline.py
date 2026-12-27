@@ -38,7 +38,8 @@ def ingest(store, now, bootstrap, logs=None):
     if start < hour:
         recent = data.archive(str(start.date()), str(hour.date()), True)
         pieces.append(recent.loc[start : hour - pd.Timedelta(hours=1)])
-    current, issues = data.live(now)
+    current, issues = data.live(now, clock=lambda: pd.Timestamp.now(tz="UTC"))
+    print("Sources", current.weather_source.iloc[0], "|", current.air_source.iloc[0])
     overlays = input_overrides(logs)
     overlays[hour] = current.attrs.pop("overlay", {})
     pieces.append(current)
@@ -152,7 +153,7 @@ def execute(store, mode, now):
         run_event=os.getenv("GITHUB_EVENT_NAME", "local"),
         run_number=os.getenv("GITHUB_RUN_NUMBER", ""),
         diagnostics=issues,
-        collected_at=now.isoformat(),
+        collected_at=pd.Timestamp.now(tz="UTC").isoformat(),
         issued=str(frame.index[-1]),
         state=state,
         validation=validation,

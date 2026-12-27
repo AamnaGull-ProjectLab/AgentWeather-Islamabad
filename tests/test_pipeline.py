@@ -237,7 +237,7 @@ def test_station_search_rejects_distant_and_stale(raw, monkeypatch):
         return station(now)
 
     monkeypatch.setattr(data, "request", reply)
-    assert data.air_reading(now)[1] == {"aqi": 110}
+    assert data.air_reading(lambda: now)[1] == {"aqi": 110}
 
 
 def test_drift_ignores_duplicate_forecasts(raw):
@@ -296,7 +296,7 @@ def test_reported_station_delay(raw, monkeypatch):
 
     monkeypatch.setattr(data, "request", delayed)
     with pytest.raises(data.ProviderError, match="342 minutes old"):
-        data.air_reading(now)
+        data.air_reading(lambda: now)
 
 
 def test_cloud_hourly_roundtrip(raw, tmp_path, monkeypatch):
@@ -335,7 +335,7 @@ def test_cloud_hourly_roundtrip(raw, tmp_path, monkeypatch):
     current = raw.tail(1).copy()
     current.attrs["overlay"] = {"temperature": 12.3}
     monkeypatch.setattr(
-        data, "live", lambda now: (current.copy(), ["AQICN fallback: test"])
+        data, "live", lambda now, **kwargs: (current.copy(), ["AQICN fallback: test"])
     )
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("TEAM_WEBHOOK", raising=False)

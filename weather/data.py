@@ -100,15 +100,19 @@ def observation_time(raw):
 
 
 def age_minutes(stamp, now):
-    if pd.isna(stamp) or stamp > now:
-        raise ProviderError("future or missing observation time")
+    if pd.isna(stamp):
+        raise ProviderError("missing observation time")
+    if stamp > now:
+        raise ProviderError(
+            f"observation {stamp.isoformat()} ahead of receipt {now.isoformat()}"
+        )
     elapsed = (now - stamp).total_seconds() / 60
     if elapsed >= 60:
         raise ProviderError(f"reading is {int(elapsed)} minutes old")
     return int(elapsed)
 
 
-def weather_reading(now):
+def weather_reading(clock):
     key = os.getenv("OPENWEATHER_KEY", "").strip()
     if not key:
         raise ProviderError("missing key")
@@ -119,8 +123,11 @@ def weather_reading(now):
         units="metric",
         appid=key,
     )
+    received = clock()
+    if w.get("dt") is None:
+        raise ProviderError("missing observation time")
     stamp = pd.Timestamp(w["dt"], unit="s", tz="UTC")
-    age_minutes(stamp, now)
+    age_minutes(stamp, received)
     fields = {
         "temperature": checked_number(w["main"]["temp"], -90, 65),
         "humidity": checked_number(w["main"]["humidity"], 0, 100),
@@ -129,7 +136,7 @@ def weather_reading(now):
     }
     if w["wind"].get("deg") is not None:
         fields["bearing"] = checked_number(w["wind"]["deg"], 0, 360)
-    return stamp, fields, "OpenWeather"
+    return stamp, fields, "OpenWeather", received
 
 
 def air_payload(path, token, **params):
@@ -158,15 +165,16 @@ def distance_km(geo):
     return km
 
 
-def air_reading(now):
+def air_reading(clock):
     token = os.getenv("AQICN_TOKEN", "").strip()
     if not token:
         raise ProviderError("missing token")
 
     def read(feed):
         a = air_payload(feed, token)
+        received = clock()
         stamp = observation_time(a)
-        age_minutes(stamp, now)
+        age_minutes(stamp, received)
         city = a["city"]
         if city.get("geo"):
             distance_km(city["geo"])
@@ -178,7 +186,7 @@ def air_reading(now):
             if isinstance(v, dict) and v.get("name")
         ]
         credit = "AQICN · " + city["name"] + " · " + ", ".join(labels)
-        return stamp, {"aqi": checked_number(a["aqi"], 0, 1000)}, credit.rstrip(" ·")
+        return stamp, {"aqi": checked_number(a["aqi"], 0, 1000)}, credit.rstrip(" ·"), received
 
     try:
         return read("feed/geo:33.69;73.04/")
@@ -210,7 +218,10 @@ def air_reading(now):
     raise ProviderError(reason + "; no fresh nearby station")
 
 
-def live(now):
+def live(now, *, clock=None):
+    # Fixed cutoff for replay. Production samples UTC after each HTTP response.
+    if clock is None:
+        clock = lambda: now
     hour = now.floor("h")
     df = archive(str(hour.date()), str(hour.date()), True).loc[[hour]].copy()
     errors = []
@@ -220,8 +231,10 @@ def live(now):
         ("AQICN", "air_source", air_reading),
     ]:
         try:
-            stamp, fields, credit = reader(now)
-            age = age_minutes(stamp, now)
+            stamp, fields, credit, received = reader(clock)
+            if stamp >= hour + pd.Timedelta(hours=1):
+                raise ProviderError("observation belongs to next hour")
+            age = age_minutes(stamp, received)
             note = f"{credit} | {stamp.isoformat()} ({age} min old)"
             if field == "weather_source" and "bearing" not in fields:
                 note += " | direction via Open-Meteo"
