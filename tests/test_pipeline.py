@@ -132,3 +132,41 @@ def test_live_alignment(raw, monkeypatch):
     df, issues = data.live(t)
     assert df.wind.iloc[0] == 18 and df.aqi.iloc[0] == raw.aqi.iloc[-1]
     assert len(issues) == 1
+
+
+def test_failed_bulletin_retries_once_successful(raw, monkeypatch):
+    frame = data.dataset(raw)
+    model = naive(frame)
+    monkeypatch.setenv("GROQ_API_KEY", "dummy")
+    monkeypatch.delenv("GROQ_MODEL", raising=False)
+
+    def answer(*args, **kwargs):
+        assert kwargs["json"]["model"] == "openai/gpt-oss-20b"
+        response = requests.Response()
+        response.status_code = 200
+        response._content = (
+            b'{"choices":[{"message":{"content":"Islamabad bulletin"}}]}'
+        )
+        return response
+
+    monkeypatch.setattr(requests, "post", answer)
+    prior = agents.run(model, frame, raw, {}, [], False)
+    prior["report_status"] = "failed"
+    retried = agents.run(model, frame, raw, prior, [])
+    assert retried["report_status"] == "ok"
+    assert agents.run(model, frame, raw, retried, [])["calls"] == []
+
+
+def test_air_token_error_and_valid_station(raw, monkeypatch):
+    now = raw.index[-1]
+    monkeypatch.setenv("AQICN_TOKEN", "dummy")
+    monkeypatch.setattr(data, "archive", lambda *args: raw)
+    monkeypatch.setattr(
+        data, "request", lambda *a, **kw: {"status": "error", "data": "Invalid key"}
+    )
+    assert "invalid token" in data.live(now)[1][-1]
+    sample = {"time": {"iso": str(now)}, "aqi": 96, "city": {"name": "Islamabad"}}
+    monkeypatch.setattr(
+        data, "request", lambda *a, **kw: {"status": "ok", "data": sample}
+    )
+    assert data.live(now)[0].aqi.iloc[0] == 96

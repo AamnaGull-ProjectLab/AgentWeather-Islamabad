@@ -101,12 +101,17 @@ def execute(store, mode, now):
     ]
     state = agents.run(bundle, frame, raw, latest("state"), history)
     failed = [c for c in state["calls"] if c["status"] == "failed"]
+    for failure in failed:
+        print("::warning::Groq fallback", failure["response"])
     events = [c for c in state["checks"] if c["action"] in ("retrain", "cooldown")]
     for line in state["actions"]:
         print(line, flush=True)
     if events:
         print("::warning::Drift detected", json.dumps(events), flush=True)
-    context = {k: state[k] for k in ("alerts", "report", "report_day", "last_request")}
+    context = {
+        k: state[k]
+        for k in ("alerts", "report", "report_day", "last_request", "report_status")
+    }
     store.log(
         now,
         forecast=state["ledger"],

@@ -53,7 +53,7 @@ def generate(prompt, fallback, enabled):
                 "https://api.groq.com/openai/v1/chat/completions",
                 headers={"Authorization": "Bearer " + os.environ["GROQ_API_KEY"]},
                 json={
-                    "model": os.getenv("GROQ_MODEL", "llama-3.1-8b-instant"),
+                    "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
                     "temperature": 0,
                     "messages": [{"role": "user", "content": prompt}],
                 },
@@ -73,6 +73,8 @@ def generate(prompt, fallback, enabled):
             AttributeError,
         ) as exc:
             status, response = "failed", type(exc).__name__
+            if isinstance(exc, requests.HTTPError) and exc.response is not None:
+                response = f"HTTP {exc.response.status_code}"
     return response if status == "ok" else fallback, dict(
         prompt=prompt,
         response=response,
@@ -117,6 +119,7 @@ class State(TypedDict, total=False):
     alerts: list
     report: str
     report_day: str
+    report_status: str
     calls: list
     checks: list
     actions: list
@@ -164,9 +167,15 @@ def run(bundle, frame, raw, previous, history, enabled=True):
         new = {a["metric"] for a in state["alerts"]} - {
             a["metric"] for a in previous.get("alerts", [])
         }
-        if previous.get("report_day") == day and not new and previous.get("report"):
+        if (
+            previous.get("report_day") == day
+            and not new
+            and previous.get("report")
+            and previous.get("report_status") in ("ok", "disabled")
+        ):
             return dict(
                 report=previous["report"],
+                report_status=previous["report_status"],
                 report_day=day,
                 calls=[],
                 actions=state["actions"] + ["Report reused today's bulletin"],
@@ -191,6 +200,7 @@ def run(bundle, frame, raw, previous, history, enabled=True):
         )
         return dict(
             report=report,
+            report_status=call["status"],
             report_day=day,
             calls=[call],
             actions=state["actions"] + ["Report generated • LLM " + call["status"]],

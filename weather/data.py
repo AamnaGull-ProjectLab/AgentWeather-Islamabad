@@ -91,17 +91,34 @@ def live(now):
         df.loc[hour, "weather_source"] = "OpenWeather"
     except (KeyError, ValueError, RuntimeError, TypeError) as exc:
         errors.append("OpenWeather fallback " + type(exc).__name__)
+    reason = "unavailable"
     try:
-        a = request(
-            "api.waqi.info/feed/geo:33.69;73.04/", token=os.environ["AQICN_TOKEN"]
-        )["data"]
+        token = os.getenv("AQICN_TOKEN", "").strip()
+        if not token:
+            reason = "missing token"
+            raise ValueError
+        result = request("api.waqi.info/feed/geo:33.69;73.04/", token=token)
+        a = result["data"]
+        if not isinstance(a, dict) or result.get("status", "ok") != "ok":
+            reason = {
+                "invalid key": "invalid token",
+                "over quota": "quota exceeded",
+                "unknown station": "unknown station",
+            }.get(str(a).lower(), "provider error")
+            raise ValueError
+        reason = "invalid sensor timestamp or AQI"
         stamp = pd.Timestamp(a["time"]["iso"]).tz_convert("UTC")
-        if stamp.floor("h") != hour or stamp > now or not 0 <= float(a["aqi"]) <= 1000:
-            raise ValueError("invalid or stale")
-        df.loc[hour, "aqi"] = float(a["aqi"])
-        df.loc[hour, "air_source"] = "AQICN " + a["city"]["name"]
+        if stamp > now or stamp.floor("h") != hour:
+            reason = f"sensor timestamp {stamp.isoformat()} outside issue hour"
+            raise ValueError
+        reading = float(a["aqi"])
+        if not 0 <= reading <= 1000:
+            raise ValueError
+        station = a["city"]["name"]
+        df.loc[hour, "aqi"] = reading
+        df.loc[hour, "air_source"] = "AQICN " + station
     except (KeyError, ValueError, RuntimeError, TypeError) as exc:
-        errors.append("AQICN fallback " + type(exc).__name__)
+        errors.append(f"AQICN fallback ({type(exc).__name__}) {reason}")
     return df, errors
 
 

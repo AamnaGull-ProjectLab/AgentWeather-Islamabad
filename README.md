@@ -1,6 +1,6 @@
 # AgentWeather · Islamabad
 
-**Dashboard status** — Historical replay available locally. Public URL pending deployment.
+[Islamabad forecast dashboard](https://agentweather-islamabad-aamnagull.streamlit.app/) · [Project report](REPORT.md)
 
 This project predicts six weather and air-quality categories at 33.69° N, 73.04° E. A run issues 24 rows with eight numeric outputs. See the [technical report](REPORT.md) for the validation results and limitations.
 
