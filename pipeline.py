@@ -11,7 +11,18 @@ from weather import agents, analytics, data, evaluation, models
 from weather.store import Store
 
 
-def ingest(store, now, bootstrap):
+def input_overrides(logs):
+    # For repeated runs within an hour the last ingestion wins, including
+    # an empty override when a current observation has become available.
+    if logs is None:
+        return {}
+    return {
+        stamp.floor("h"): json.loads(payload).get("prior_inputs", {})
+        for stamp, payload in logs.loc[logs.category == "ingestion", "payload"].items()
+    }
+
+
+def ingest(store, now, bootstrap, logs=None):
     hour = now.floor("h")
     pieces = []
     if bootstrap:
@@ -28,12 +39,14 @@ def ingest(store, now, bootstrap):
         recent = data.archive(str(start.date()), str(hour.date()), True)
         pieces.append(recent.loc[start : hour - pd.Timedelta(hours=1)])
     current, issues = data.live(now)
+    overlays = input_overrides(logs)
+    overlays[hour] = current.attrs.pop("overlay", {})
     pieces.append(current)
     raw = pd.concat(pieces)
     raw = raw[~raw.index.duplicated(keep="last")].sort_index()
     delta = raw if bootstrap else raw.loc[min(start, hour) :]
     store.put("raw", delta)
-    frame = data.dataset(raw)
+    frame = data.dataset(raw, overlays)
     store.put(
         "features",
         frame if bootstrap else frame.loc[min(start, hour) - pd.Timedelta(hours=24) :],
@@ -45,10 +58,11 @@ def ingest(store, now, bootstrap):
             weather=current.weather_source.iloc[0],
             air=current.air_source.iloc[0],
             fallbacks=issues,
+            prior_inputs=overlays[hour],
         ),
     )
     print("Ingested", len(delta), "hours", issues, flush=True)
-    return raw
+    return raw, issues
 
 
 def fit(store, stamp, frame, raw, previous, reason):
@@ -73,7 +87,11 @@ def fit(store, stamp, frame, raw, previous, reason):
 
 def execute(store, mode, now):
     bootstrap = mode == "bootstrap"
-    raw = store.read("raw") if mode == "train" else ingest(store, now, bootstrap)
+    logs = None if bootstrap or mode == "train" else store.read("ledger")
+    if mode == "train":
+        raw = store.read("raw")
+    else:
+        raw, issues = ingest(store, now, bootstrap, logs)
     frame = store.read("features").loc[:, data.dataset(raw).columns]
     if not frame.index.equals(raw.asfreq("h").index):
         raise RuntimeError("Feature Store has not materialized latest observations")
@@ -81,7 +99,8 @@ def execute(store, mode, now):
     if mode == "train":
         fit(store, now, frame, raw, bundle, "daily")
         return
-    logs = store.read("ledger")
+    if logs is None:
+        logs = store.read("ledger")
 
     def recent(name, hours=96):
         rows = logs.loc[logs.category == name]
@@ -99,7 +118,12 @@ def execute(store, mode, now):
     history = [
         row for group in recent("forecast") for row in group if row["lead"] == 24
     ]
-    state = agents.run(bundle, frame, raw, latest("state"), history)
+    previous = latest("state")
+    state = agents.run(bundle, frame, raw, previous, history)
+    if state["calls"]:
+        state["bulletin_call"] = state["calls"][-1]
+    else:
+        state["bulletin_call"] = previous.get("bulletin_call")
     failed = [c for c in state["calls"] if c["status"] == "failed"]
     for failure in failed:
         print("::warning::Groq fallback", failure["response"])
@@ -112,6 +136,7 @@ def execute(store, mode, now):
         k: state[k]
         for k in ("alerts", "report", "report_day", "last_request", "report_status")
     }
+    context["bulletin_call"] = state["bulletin_call"]
     store.log(
         now,
         forecast=state["ledger"],
@@ -124,6 +149,10 @@ def execute(store, mode, now):
     )
     result = dict(
         mode="Scheduled forecast",
+        run_event=os.getenv("GITHUB_EVENT_NAME", "local"),
+        run_number=os.getenv("GITHUB_RUN_NUMBER", ""),
+        diagnostics=issues,
+        collected_at=now.isoformat(),
         issued=str(frame.index[-1]),
         state=state,
         validation=validation,
@@ -133,7 +162,7 @@ def execute(store, mode, now):
         events=[r for batch in recent("events") for r in batch] + events,
         sources=raw.iloc[-1][["weather_source", "air_source"]].to_dict(),
     )
-    Path("latest.json").write_text(json.dumps(result, allow_nan=False))
+    result["training_action"] = "bootstrap completed" if bootstrap else "none"
     if state["trigger"] and not bootstrap:
         if url := os.getenv("TEAM_WEBHOOK"):
             import requests
@@ -146,7 +175,18 @@ def execute(store, mode, now):
                 ).raise_for_status()
             except requests.RequestException:
                 store.log(now, notification="webhook failed")
-        fit(store, pd.Timestamp.now(tz="UTC"), frame, raw, bundle, "drift")
+        _, updated = fit(store, pd.Timestamp.now(tz="UTC"), frame, raw, bundle, "drift")
+        result["training_action"] = "Drift training completed. Promoted outputs: " + (
+            ", ".join(updated["promoted"]) or "none"
+        )
+    Path("latest.json").write_text(
+        json.dumps(result, allow_nan=False), encoding="utf-8"
+    )
+    if summary := os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as out:
+            print("## Islamabad forecast", result["issued"], file=out)
+            for line in issues + state["actions"] + [result["training_action"]]:
+                print("-", line, file=out)
 
 
 if __name__ == "__main__":

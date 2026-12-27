@@ -170,3 +170,182 @@ def test_air_token_error_and_valid_station(raw, monkeypatch):
         data, "request", lambda *a, **kw: {"status": "ok", "data": sample}
     )
     assert data.live(now)[0].aqi.iloc[0] == 96
+
+
+def test_recent_reading_across_hour_boundary(raw, monkeypatch):
+    stamp = raw.index[-1]
+    now = stamp + pd.Timedelta(minutes=3)
+    earlier = stamp - pd.Timedelta(minutes=4)
+    monkeypatch.setattr(data, "archive", lambda *a: raw)
+    monkeypatch.setenv("OPENWEATHER_KEY", " test ")
+    monkeypatch.setenv("AQICN_TOKEN", " test ")
+
+    def source(url, **params):
+        if "waqi" in url:
+            return {
+                "data": {
+                    "time": {
+                        "s": earlier.tz_convert(data.TZ).strftime("%F %T"),
+                        "tz": "+05:00",
+                    },
+                    "aqi": "99",
+                    "city": {"name": "Islamabad", "geo": [33.7, 73.04]},
+                }
+            }
+        assert params["appid"] == "test"
+        return {
+            "dt": earlier.timestamp(),
+            "main": {"temp": 22, "humidity": 80},
+            "wind": {"speed": 2},
+        }
+
+    monkeypatch.setattr(data, "request", source)
+    current, issues = data.live(now)
+    assert not issues
+    overrides = {stamp: current.attrs["overlay"]}
+    frame = data.dataset(raw, overrides)
+    assert frame.temperature.iloc[-1] == 22 and frame.aqi.iloc[-1] == 99
+    assert frame.target_temperature.iloc[-25] == raw.temperature.iloc[-1]
+    assert frame.target_aqi.iloc[-25] == raw.aqi.iloc[-1]
+    assert "direction via Open-Meteo" in current.weather_source.iloc[-1]
+
+
+def test_station_search_rejects_distant_and_stale(raw, monkeypatch):
+    now = raw.index[-1]
+    monkeypatch.setenv("AQICN_TOKEN", "mock")
+
+    def station(t):
+        return {
+            "data": {
+                "time": {"iso": t.isoformat()},
+                "aqi": 110,
+                "city": {"geo": [33.69, 73.04], "name": "Islamabad"},
+            }
+        }
+
+    def reply(path, **params):
+        if "geo:" in path:
+            return station(now - pd.Timedelta(hours=3))
+        if "search/" in path:
+            return {
+                "data": [
+                    {"uid": 1, "station": {"geo": [31, 74]}},
+                    {"uid": 2, "station": {"geo": [33.7, 73.01]}},
+                ]
+            }
+        assert path.endswith("@2/")
+        return station(now)
+
+    monkeypatch.setattr(data, "request", reply)
+    assert data.air_reading(now)[1] == {"aqi": 110}
+
+
+def test_drift_ignores_duplicate_forecasts(raw):
+    frame = data.dataset(raw)
+    history = [
+        dict(
+            metric="temperature",
+            target=str(raw.index[-1]),
+            lead=24,
+            value=100,
+            version="v1",
+        )
+    ] * 30
+    check = agents.drift(naive(frame), frame, raw, history)[1]
+    assert check["n"] == 1 and check["score"] is None
+
+
+def test_ingestion_ledger_replacing_delayed_reading(raw):
+    from pipeline import input_overrides
+
+    t = raw.index[-1]
+    logs = pd.DataFrame(
+        {
+            "category": ["ingestion", "ingestion"],
+            "payload": ['{"prior_inputs":{"aqi":95}}', "{}"],
+        },
+        index=[t, t + pd.Timedelta(minutes=30)],
+    )
+    assert input_overrides(logs)[t] == {}
+
+
+def test_no_key_or_request_url_in_logs(raw, monkeypatch):
+    monkeypatch.setattr(data, "archive", lambda *args: raw)
+    monkeypatch.setenv("OPENWEATHER_KEY", "private")
+    monkeypatch.setenv("AQICN_TOKEN", "private")
+
+    def mock(*args, **kwargs):
+        response = requests.Response()
+        response.status_code = 401
+        response.url = "https://example.invalid/?token=private"
+        return response
+
+    monkeypatch.setattr(requests.Session, "get", mock)
+    _, errors = data.live(raw.index[-1])
+    assert len(errors) == 2 and all("401" in e and "private" not in e for e in errors)
+
+
+def test_reported_station_delay(raw, monkeypatch):
+    now = pd.Timestamp("2026-12-27T17:12:00Z")
+    monkeypatch.setenv("AQICN_TOKEN", "dummy")
+
+    def delayed(path, **kwargs):
+        if "search/" in path:
+            return {"data": []}
+        return {"data": {"time": {"iso": "2026-12-27T11:30:00+00:00"}, "aqi": 155}}
+
+    monkeypatch.setattr(data, "request", delayed)
+    with pytest.raises(data.ProviderError, match="342 minutes old"):
+        data.air_reading(now)
+
+
+def test_cloud_hourly_roundtrip(raw, tmp_path, monkeypatch):
+    import pipeline
+    from weather import analytics
+
+    monkeypatch.chdir(tmp_path)
+    bundle = naive(data.dataset(raw))
+    now = raw.index[-1] + pd.Timedelta(minutes=15)
+
+    class Memory:
+        def __init__(self):
+            self.d = {"raw": raw.iloc[:-1], "features": data.dataset(raw.iloc[:-1])}
+            self.log(now - pd.Timedelta(hours=1), validation={"n_train": 450})
+
+        def log(self, stamp, **records):
+            rows = pd.DataFrame(
+                [
+                    {"category": k, "payload": json.dumps(v, allow_nan=False)}
+                    for k, v in records.items()
+                ],
+                index=[stamp] * len(records),
+            )
+            self.d["ledger"] = pd.concat([self.d.get("ledger"), rows])
+
+        def put(self, key, df):
+            rows = pd.concat([self.d[key], df])
+            self.d[key] = rows[~rows.index.duplicated(keep="last")]
+
+        def read(self, key):
+            return self.d[key]
+
+        def load(self):
+            return bundle
+
+    current = raw.tail(1).copy()
+    current.attrs["overlay"] = {"temperature": 12.3}
+    monkeypatch.setattr(
+        data, "live", lambda now: (current.copy(), ["AQICN fallback: test"])
+    )
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("TEAM_WEBHOOK", raising=False)
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "step.md"))
+    monkeypatch.setattr(analytics, "explain", lambda *a: {})
+    store = Memory()
+    pipeline.execute(store, "hourly", now)
+    exported = json.loads((tmp_path / "latest.json").read_text())
+    assert exported["diagnostics"] == ["AQICN fallback: test"]
+    assert len(exported["state"]["ledger"]) == 192
+    assert exported["state"]["report_status"] == "disabled"
+    assert store.d["features"].temperature.iloc[-1] == 12.3
+    assert store.d["features"].target_temperature.iloc[-25] == raw.temperature.iloc[-1]

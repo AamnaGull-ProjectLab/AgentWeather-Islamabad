@@ -38,7 +38,7 @@ The replay uses sample/islamabad.csv.gz, fits the candidates, writes the local c
 5. Run hourly and train manually. Verify 192 forecast entries, separate baseline and candidate logs, the report and model promotion decisions. Check any provider failures. Then set the Actions repository variable WEATHER_ENABLED to true. Hourly ingestion is scheduled at minute 22 UTC. Daily training is scheduled for 19:48 UTC (00:48 PKT). Check account quotas. Scheduled runs may start late.
 6. Deploy main / app.py on [Streamlit Community Cloud](https://share.streamlit.io/) using Python 3.12. The app uses requirements.txt only. Copy the public URL to the top of this README. Open it in a signed-out browser, verify fresh timestamps, then submit only the repository URL. Keep making meaningful commits on actual workdays. Automated snapshot commits document refreshes separately.
 
-For local cloud runs install `python -m pip install "hopsworks[python]==4.8.8"` with the training environment, export the same secrets and run `python pipeline.py bootstrap`, `python pipeline.py hourly` or `python pipeline.py train`. These commands write to the configured project.
+For local cloud runs install `python -m pip install "hopsworks[python]==5.2.5"` with the training environment, export the same secrets and run `python pipeline.py bootstrap`, `python pipeline.py hourly` or `python pipeline.py train`. These commands write to the configured project.
 
 ## Code map
 
@@ -49,7 +49,13 @@ For local cloud runs install `python -m pip install "hopsworks[python]==4.8.8"` 
 - weather/store.py and pipeline.py persist each run and coordinate retraining.
 - app.py is the read-only dashboard. tests/test_pipeline.py covers timing, outages and agent behaviour.
 
-The cloud path still needs verification with real accounts. The replay is an academic demonstration and must not be used for safety decisions.
+[Run 5](https://github.com/AamnaGull-ProjectLab/AgentWeather-Islamabad/actions/runs/52142949031) produced a forecast with Groq and backup feeds. This is an internship prototype. Follow official warnings for safety decisions.
+
+### Verify an update
+
+After initial setup, use **hourly** for a manual check and **train** for a deliberate training run. Bootstrap is for initial history. Source details shows the provider and why a fallback was selected. Check the Actions summary after the run. A green manual run alone does not verify a schedule. Look for [scheduled executions](https://github.com/AamnaGull-ProjectLab/AgentWeather-Islamabad/actions?query=event%3Aschedule) and check that the hourly snapshot advances.
+
+An HTTP 401 requires checking the corresponding secret and provider account. An invalid AQICN token requires checking AQICN_TOKEN. A delayed station does not require resetting a token. HTTP 429 indicates a provider limit. No raw error body, token or request URL is needed to debug these cases. For public use, review [WAQI terms and attribution](https://aqicn.org/api/), including any applicable notice or permission. Do not publish archived station data.
 
 ## Inspect the agents
 

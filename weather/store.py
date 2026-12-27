@@ -15,6 +15,8 @@ class Store:
     def __init__(self):
         import hopsworks
 
+        if not os.getenv("HOPSWORKS_HOST", "").strip():
+            os.environ.pop("HOPSWORKS_HOST", None)
         project = hopsworks.login(
             project=os.environ["HOPSWORKS_PROJECT"],
             api_key_value=os.environ["HOPSWORKS_API_KEY"],

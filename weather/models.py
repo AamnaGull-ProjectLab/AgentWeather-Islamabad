@@ -108,7 +108,7 @@ def fit_models(metric, columns, x, y, network):
         "forest": forest,
         "lstm": network,
     }
-    if metric == "temperature":
+    if metric in ("temperature", "humidity", "uv"):
         candidates["blend"] = (forest, indices[0])
     return candidates
 
@@ -156,7 +156,7 @@ def split(frame):
     return list(x), seq[train], y[train], seq[test], y[test], str(cut)
 
 
-def train(frame, incumbent=None):
+def train(frame, incumbent=None, *, original_replay=False):
     columns, x, y, val, truth, cut = split(frame)
     if incumbent and incumbent["aqi"]["columns"] != columns:
         raise ValueError(
@@ -166,6 +166,8 @@ def train(frame, incumbent=None):
     rows, selected = [], {}
     for j, metric in enumerate(OUTPUT):
         candidates = fit_models(metric, columns, x, y, network)
+        if original_replay and metric != "temperature":
+            candidates.pop("blend", None)
         errors = {}
         if incumbent:
             candidates["incumbent"] = incumbent[metric]["model"]

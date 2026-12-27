@@ -93,7 +93,7 @@ def drift(bundle, frame, raw, ledger):
         checks.append(
             dict(metric=metric, kind="data", score=float(stat), threshold=0.45)
         )
-        pairs = []
+        matched = {}
         for entry in ledger:
             t = pd.Timestamp(entry["target"])
             if (
@@ -104,7 +104,8 @@ def drift(bundle, frame, raw, ledger):
                 and raw.index[-1] - pd.Timedelta(hours=72) < t <= raw.index[-1]
                 and pd.notna(actual.at[t, metric])
             ):
-                pairs.append((entry["value"], actual.at[t, metric]))
+                matched[t] = (entry["value"], actual.at[t, metric])
+        pairs = list(matched.values())
         ratio = None
         if len(pairs) >= 24:
             ratio = score(metric, *zip(*pairs))["rmse"] / max(item["rmse"], 1e-6)
@@ -193,7 +194,7 @@ def run(bundle, frame, raw, previous, history, enabled=True):
             f"UV at {f.uv.max():.1f} and wind at {f.wind.max():.1f} km/h. {hazards}."
         )
         report, call = generate(
-            "Rewrite as a short English news bulletin. Preserve all numbers and alerts. "
+            "Write a short plain-text English news paragraph without markdown. Preserve all numbers and alerts. "
             "Add no facts or advice. " + summary,
             summary,
             enabled,

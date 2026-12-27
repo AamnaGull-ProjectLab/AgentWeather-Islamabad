@@ -45,10 +45,30 @@ $("mode").textContent = data.replay
   ? "Historical replay"
   : Date.now() - issued > 7200000
     ? "Update overdue"
-    : "Scheduled forecast";
+    : data.run_event === "schedule"
+      ? "Automatic update"
+      : data.run_event === "workflow_dispatch"
+        ? "Manual update"
+        : "Forecast snapshot";
 $("sources").textContent = data.sources
   ? " · " + Object.values(data.sources).join(" / ")
   : "";
+const logs = state.calls.length
+  ? state.calls
+  : state.bulletin_call
+    ? [state.bulletin_call]
+    : [];
+const reportText = escapeText(state.report)
+  .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+  .replace(/\n+/g, "<br>");
+const sourceNotes = (data.diagnostics || []).map(escapeText);
+const sourceTable = data.sources
+  ? [
+      { series: "Weather", source: data.sources.weather_source },
+      { series: "Air quality", source: data.sources.air_source },
+      { series: "UV and PM2.5", source: "CAMS via Open-Meteo" },
+    ]
+  : [];
 const paths = {
   logo: "M2 16a5 5 0 0 1 5-5 6 6 0 1 1 11 1 4 4 0 1 1 0 8H6a4 4 0 0 1-4-4 M2 4l2 2 M8 1v2 M1 10h2",
   home: "M3 10L12 3 21 10V21H15V14H9V21H3Z",
@@ -220,15 +240,17 @@ function agent(i) {
       "<h3>Validation by hour</h3>" +
       table(data.validation.alerts),
     "<p>" +
-      escapeText(state.report) +
+      reportText +
       "</p><h3>LLM call log</h3>" +
-      code(JSON.stringify(state.calls, null, 2)) +
+      code(JSON.stringify(logs, null, 2)) +
       "<h3>Failed calls</h3>" +
       table(data.failures),
     "<p>Data drift compares the past seven days with training values. Model drift needs at least 24 matched full-lead forecasts for the same version.</p><p>" +
-      (state.trigger
-        ? "Training requested. This record does not confirm a completed fit."
-        : "No training requested.") +
+      (data.training_action && data.training_action !== "none"
+        ? escapeText(data.training_action)
+        : state.trigger
+          ? "Training requested. This record does not confirm a completed fit."
+          : "No training requested.") +
       "</p>" +
       table(state.checks) +
       "<h3>Earlier drift log and scheduled events</h3>" +
@@ -270,7 +292,7 @@ $("news").innerHTML =
   "<div class='between'><h2>Weather bulletin</h2><small>" +
   (call?.status === "ok" ? "Groq" : call ? "Rule-based" : "Saved") +
   "</small></div><p>" +
-  escapeText(state.report) +
+  reportText +
   "</p>";
 function explore() {
   show(
@@ -310,7 +332,24 @@ function models() {
 function settings() {
   show(
     "Sources & API setup",
-    "<p>" +
+    table(sourceTable) +
+      (sourceNotes.length
+        ? "<h3>Backup sources in use</h3><p>" +
+          sourceNotes.join("<br>") +
+          "</p>"
+        : "") +
+      (data.collected_at
+        ? "<p>Last collection · " +
+          escapeText(
+            local(new Date(data.collected_at), {
+              ...dateOptions,
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+          ) +
+          " PKT</p>"
+        : "") +
+      "<p>" +
       (data.replay
         ? "This replay uses the archived Islamabad sample. No live service was called by this dashboard."
         : "This view reads the published snapshot. Credentials stay on the runner.") +
@@ -334,8 +373,22 @@ function settings() {
         },
         { service: "Groq", secret: "GROQ_API_KEY", file: "weather/agents.py" },
       ]) +
-      "<p>After configuring secrets run the bootstrap workflow. Confirm the model registry and the dashboard timestamp before enabling scheduled runs. Never paste tokens into this view.</p>",
+      "<p>Backup estimates keep forecasts available when a station is delayed. A previous-hour input is used only for predictors and is never relabelled as the current observation.</p>",
   );
+}
+if (data.sources) {
+  const weather = data.sources.weather_source.startsWith("OpenWeather")
+    ? "OpenWeather"
+    : "Open-Meteo";
+  const air = data.sources.air_source.startsWith("AQICN") ? "AQICN" : "CAMS";
+  $("status").innerHTML =
+    '<div class="between"><small>' +
+    weather +
+    " · " +
+    air +
+    (data.run_number ? " · Run #" + escapeText(data.run_number) : "") +
+    '</small><button id="details">Source details ›</button></div>';
+  $("details").onclick = settings;
 }
 const nav = [
   ["logo", "AgentWeather", () => window.scrollTo(0, 0)],

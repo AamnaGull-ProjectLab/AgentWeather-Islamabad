@@ -30,7 +30,7 @@ def main():
     if args.reuse:
         bundle, validation = joblib.load(model)
     else:
-        bundle, validation = models.train(frame)
+        bundle, validation = models.train(frame, original_replay=True)
         joblib.dump((bundle, validation), model)
     validation["alerts"] = evaluation.alert_quality(bundle, frame, validation["split"])
     state = agents.run(bundle, frame, raw, {}, [], enabled=False)

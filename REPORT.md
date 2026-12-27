@@ -6,7 +6,7 @@ Can yesterday's same-hour value be improved with locally available history? The 
 
 The sample joins [Open-Meteo historical weather](https://open-meteo.com/en/docs/historical-weather-api) with [Open-Meteo air quality](https://open-meteo.com/en/docs/air-quality-api) at 33.69, 73.04. Weather and Copernicus Atmosphere Monitoring Service (CAMS) air estimates represent grid cells. They are imperfect proxies for ground conditions. Data via [Open-Meteo](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), extracted, renamed and aligned by hour. The replay uses no private station data. Historical products may be revised and may differ from the values actually available at issue time.
 
-The scheduled version uses [OpenWeather](https://openweathermap.org/current) for current weather including wind converted from m/s to km/h. [AQICN](https://aqicn.org/api/) supplies current AQI when its timestamp is in the issue hour. Stale or failed responses leave the corresponding Open-Meteo estimate in place and create an ingestion note. UV and PM2.5 use the air feed. Open-Meteo recent weather and air fields can include model estimates. Failure of this underlying feed stops the run rather than publishing invented observations. A station change or switch between products can cause drift.
+The original scheduled version uses [OpenWeather](https://openweathermap.org/current) for current weather including wind converted from m/s to km/h. [AQICN](https://aqicn.org/api/) supplies current AQI when its timestamp is in the issue hour. Stale or failed responses leave the corresponding Open-Meteo estimate in place and create an ingestion note. UV and PM2.5 use the air feed. Open-Meteo recent weather and air fields can include model estimates. Failure of this underlying feed stops the run rather than publishing invented observations. A station change or switch between products can cause drift.
 
 ## Missing data and exploration
 
@@ -62,11 +62,41 @@ The registry receives a versioned bundle containing only per-output winners. An 
 
 1. Forecast emits 24 × 8 entries with issue, target, lead, value, family and version. The feature store ledger saves JSON batches keyed by time and category. Only the most recent state is restored for report reuse and cooldown.
 2. Alert applies inclusive thresholds of AQI 151, temperature 40 °C, rain 10 mm/h, humidity 90%, UV 8 and wind 50 km/h. These are illustrative project rules. Advisory wording draws on [AirNow](https://smoke.airnow.gov/aqi/action-days/) and [WHO UV guidance](https://www.who.int/news-room/questions-and-answers/item/radiation-the-ultraviolet-%28uv%29-index). Public, sensitive-group and worker messages remain deterministic.
-3. Report writes a bulletin once per Pakistan calendar day and when a new hazard category appears. Optional Groq generation rewrites a numeric summary. The ledger stores prompt, response or error class, latency and status. A disabled key or failed call returns the deterministic bulletin. The replay made zero remote calls. A simulated timeout passed the fallback test. Live reliability and factual fidelity remain unmeasured.
+3. Report writes a bulletin once per Pakistan calendar day and when a new hazard category appears. Optional Groq generation rewrites a numeric summary. The ledger stores prompt, response or error class, latency and status. A disabled key or failed call returns the deterministic bulletin. The replay made zero remote calls. A simulated timeout passed the fallback test. See the operational check below for the first successful Groq call. Long-term reliability and factual fidelity remain unmeasured.
 4. Drift compares the latest 168 feature hours against a subsample of training values using the two-sample KS statistic. A value over 0.45 requests retraining. Temperature and AQI crossed in replay at 0.776 and 0.552. Seasonal differences can trigger warnings even when accuracy is stable. The model check compares RMSE from at least 24 matured, same-version, full-lead forecasts in the previous 72 hours to validation RMSE. A ratio above 1.5 requests fit. A 12-hour cooldown limits repeats. The replay had no mature ledger, so model drift was tested with injected errors. A simulated hourly execution reached the retraining handler. External notification and registry promotion still need live verification.
 
 Validation was challenging for alerts. Of 184 AQI alerts, 127 matched 362 actual high hours (69.0% precision, 35.1% recall). Humidity caught 1 of 68 hours with 10 alerts. The only heavy rain hour was missed. Heat, wind and UV had no positive hours in validation, so recall is unknown. These results are inadequate for public warnings. Test event classifiers and calibrate thresholds on a development period before evaluating on a new season.
 
-## Operational status
 
-Local replay, tests, grouped SHAP and Streamlit ran successfully. GitHub Actions, live provider keys, Hopsworks storage, the team webhook and public hosting have not been verified. The workflow reads the full offline ledger, which can become costly as it grows. Use bounded reads and retention policies for long deployments. See README.md for activation and checks.
+## Operational check · 27 December 2026
+
+The [deployed dashboard](https://agentweather-islamabad-aamnagull.streamlit.app/) displayed a 22:00 PKT snapshot from [manual run 5](https://github.com/AamnaGull-ProjectLab/AgentWeather-Islamabad/actions/runs/52142949031). The Hopsworks registry showed islamabad_hourly version 1. Training and hourly retrieval succeeded. The data pipeline reads feature groups directly, so there is no explicit Feature View linking the model to the feature catalog.
+
+### Cloud validation
+
+This separate experiment used 6,951 training examples and 1,744 validation examples. Validation began at 01:00 UTC on 15 October. Six outputs beat yesterday's observation and two retained it. These are validation results, not live accuracy estimates. Full unrounded metrics are in results/cloud_validation_dec27.csv.
+
+| Output | Baseline RMSE | Selected family | RMSE |
+|---|---:|---|---:|
+| Temperature | 1.3039 | Blend | 1.2848 |
+| Relative humidity | 10.2160 | Persistence | 10.2160 |
+| Rain amount | 0.6939 | Random forest | 0.4913 |
+| Wind speed | 3.6292 | SARIMAX | 2.7752 |
+| Wind bearing | 64.0650 | SARIMAX | 58.2622 |
+| AQI | 21.1429 | SARIMAX | 20.0542 |
+| UV | 0.2829 | Persistence | 0.2829 |
+| Rain event | 0.3327 | SARIMAX | 0.2732 |
+
+The 24-hour window comprised 192 outputs. The alert agent flagged high humidity. In cloud validation, AQI caught 193 of 425 high hours with 239 warnings. Humidity caught 18 of 82 high hours with 67 warnings. The only heavy rain event was missed. Heat, wind and UV had no positive cases. Thresholds remain research rules with substantial misses. A different season and independent event testing are needed.
+
+The ledger contained an earlier failed Groq call. After replacing the obsolete model, the report agent logged a successful call in 493 ms. Temperature's KS distance was 0.7525 against 0.45. The agent observed the existing cooldown. The same threshold crossing on adjacent runs does not establish that forecast accuracy worsened. Same-version model error monitoring requires 24 distinct matured full-lead timestamps.
+
+### Source handling and follow-up
+
+Run 5 used Open-Meteo recent weather and CAMS air estimates. At 17:12 UTC the station timestamp was 11:30 UTC. A reading 342 minutes old could not stand in for current conditions. OpenWeather returned a generic ValueError in the earlier code. The precise cause is unknown.
+
+The update trims credentials and distinguishes transport, timestamp, provider and measurement errors. It accepts an observation less than 60 minutes old, rejects future timestamps and searches up to two nearby Islamabad station feeds within 25 km after a stale or invalid station reading. These distance and age limits are project choices. When the recent reading crosses an hour boundary, it enters predictors only. Raw current-hour estimates remain available for evaluation and the private ingestion ledger records the override. UV and PM2.5 still come from CAMS. Station outages and mixed source distributions remain limitations.
+
+A focused retrospective comparison added equal-weight forest and persistence candidates for humidity and UV to future cloud fits. In the original sample, humidity validation RMSE improved from 9.9486 to 9.3145, UV from 0.3032 to 0.2877. On the previously inspected last day humidity improved against persistence from 10.9564 to 10.0443, while UV worsened from 0.4823 to 0.5816. This follow-up is exploratory. The original replay preserves its original candidate set. Cloud promotion still requires a validation improvement over both the baseline and incumbent.
+
+The SDK pin now matches the observed 5.2.5 Hopsworks backend. The revised live paths, automatic hourly and daily runs, and any configured webhook need confirmation after deployment. Repeated same-hour forecasts count once per target in drift evaluation. The workflow currently reads the full ledger, so bounded queries and retention controls will be needed for long deployments.
