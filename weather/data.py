@@ -225,6 +225,7 @@ def live(now, *, clock=None):
     hour = now.floor("h")
     df = archive(str(hour.date()), str(hour.date()), True).loc[[hour]].copy()
     errors = []
+    observation = None
     overlay = {}
     for name, field, reader in [
         ("OpenWeather", "weather_source", weather_reading),
@@ -247,6 +248,11 @@ def live(now, *, clock=None):
             else:
                 for key, value in fields.items():
                     df.loc[hour, key] = value
+            if field == "weather_source":
+                observation = dict(
+                    celsius=float(fields["temperature"]),
+                    observed_at=stamp.isoformat(),
+                )
             df.loc[hour, field] = note
         except (
             KeyError,
@@ -258,6 +264,7 @@ def live(now, *, clock=None):
         ) as exc:
             detail = str(exc) if isinstance(exc, ProviderError) else type(exc).__name__
             errors.append(f"{name} fallback: {detail}")
+    df.attrs["observation"] = observation
     df.attrs["overlay"] = overlay
     return df, errors
 

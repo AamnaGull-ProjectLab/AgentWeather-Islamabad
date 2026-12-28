@@ -42,6 +42,7 @@ def ingest(store, now, bootstrap, logs=None):
     print("Sources", current.weather_source.iloc[0], "|", current.air_source.iloc[0])
     overlays = input_overrides(logs)
     overlays[hour] = current.attrs.pop("overlay", {})
+    observation = current.attrs.pop("observation", None)
     pieces.append(current)
     raw = pd.concat(pieces)
     raw = raw[~raw.index.duplicated(keep="last")].sort_index()
@@ -63,6 +64,7 @@ def ingest(store, now, bootstrap, logs=None):
         ),
     )
     print("Ingested", len(delta), "hours", issues, flush=True)
+    raw.attrs["observation"] = observation
     return raw, issues
 
 
@@ -153,6 +155,7 @@ def execute(store, mode, now):
         run_event=os.getenv("GITHUB_EVENT_NAME", "local"),
         run_number=os.getenv("GITHUB_RUN_NUMBER", ""),
         diagnostics=issues,
+        observation=raw.attrs.get("observation"),
         collected_at=pd.Timestamp.now(tz="UTC").isoformat(),
         issued=str(frame.index[-1]),
         state=state,

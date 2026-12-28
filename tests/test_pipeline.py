@@ -334,6 +334,7 @@ def test_cloud_hourly_roundtrip(raw, tmp_path, monkeypatch):
 
     current = raw.tail(1).copy()
     current.attrs["overlay"] = {"temperature": 12.3}
+    current.attrs["observation"] = dict(celsius=12.3, observed_at=now.isoformat())
     monkeypatch.setattr(
         data, "live", lambda now, **kwargs: (current.copy(), ["AQICN fallback: test"])
     )
@@ -344,6 +345,7 @@ def test_cloud_hourly_roundtrip(raw, tmp_path, monkeypatch):
     store = Memory()
     pipeline.execute(store, "hourly", now)
     exported = json.loads((tmp_path / "latest.json").read_text())
+    assert exported["observation"] == current.attrs["observation"]
     assert exported["diagnostics"] == ["AQICN fallback: test"]
     assert len(exported["state"]["ledger"]) == 192
     assert exported["state"]["report_status"] == "disabled"

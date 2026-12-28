@@ -38,7 +38,21 @@ const hour = (i) =>
   local(times[i], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const issued = new Date(data.issued.replace(" ", "T"));
 const dateOptions = { day: "numeric", month: "short", year: "numeric" };
-$("stamp").textContent =
+const obs = data.observation;
+const reading = $("reading");
+if (data.replay) {
+  reading.style.display = "none";
+} else if (Number.isFinite(obs?.celsius) && Number.isFinite(Date.parse(obs.observed_at))) {
+  const measured = new Date(obs.observed_at);
+  const when = local(measured, {
+    day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
+  const stale = Date.now() - measured.getTime() >= 3600000;
+  reading.innerHTML = `<div><h2>${stale ? "Older reading" : "Latest reading"}</h2><small>OpenWeather · ${when} PKT</small></div><strong style="font-size:2rem">${obs.celsius.toFixed(1)}°C</strong>`;
+} else {
+  reading.textContent = "OpenWeather reading unavailable for this update";
+}
+$("stamp").textContent = "Forecast cycle · " +
   local(issued, { ...dateOptions, hour: "2-digit", minute: "2-digit" }) +
   " PKT";
 $("mode").textContent = data.replay
@@ -152,7 +166,7 @@ function update() {
     a = aq[index],
     risk = a >= 151;
   $("hero").innerHTML =
-    `<div><small>${local(times[index], { weekday: "long", day: "numeric", month: "short" })} &nbsp; · &nbsp; ${hour(index)} PKT</small><br><strong>${temps[index].toFixed(1)}°</strong></div><div><h2>${Math.round(at("wet"))}% chance of rain</h2><div class="row"><span class="pill">H &nbsp;${Math.max(...temps).toFixed(1)}°</span><span class="pill">L &nbsp;${Math.min(...temps).toFixed(1)}°</span><span class="pill">${at("rain").toFixed(2)} mm</span></div></div>`;
+    `<div><small>Model forecast · ${local(times[index], { weekday: "long", day: "numeric", month: "short" })} &nbsp; · &nbsp; ${hour(index)} PKT</small><br><strong>${temps[index].toFixed(1)}°</strong></div><div><h2>${Math.round(at("wet"))}% chance of rain</h2><div class="row"><span class="pill">H &nbsp;${Math.max(...temps).toFixed(1)}°</span><span class="pill">L &nbsp;${Math.min(...temps).toFixed(1)}°</span><span class="pill">${at("rain").toFixed(2)} mm</span></div></div>`;
   $("air").innerHTML =
     `<div class="between"><h2>Air quality</h2><small>${hour(index)} PKT</small></div><div class="between"><div><strong>${Math.round(a)}</strong> US AQI</div><span class="pill ${risk ? "warn" : ""}">${risk ? "High AQI" : "Below alert level"}</span></div>${chart(
       aq,

@@ -29,7 +29,11 @@ def test_provider_receipt_time(monkeypatch, offset, reason):
     result, issues = data.live(start, clock=lambda: received)
     if reason:
         assert reason in issues[0]
+        assert result.attrs["observation"] is None
         assert result.temperature.iloc[0] == 10
     else:
+        assert result.attrs["observation"] == dict(
+            celsius=18.0, observed_at="2026-12-27T18:36:32+00:00"
+        )
         assert result.temperature.iloc[0] == 18
         assert "OpenWeather" in result.weather_source.iloc[0]
