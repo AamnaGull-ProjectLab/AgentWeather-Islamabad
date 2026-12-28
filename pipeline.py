@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from weather import agents, analytics, data, evaluation, models
-from weather.store import Store
+from weather.store import Store, last_drift_fit
 
 
 def input_overrides(logs):
@@ -122,6 +122,9 @@ def execute(store, mode, now):
         row for group in recent("forecast") for row in group if row["lead"] == 24
     ]
     previous = latest("state")
+    # A request can be persisted before training starts. Base cooldown on
+    # completed drift fits, including recovery from a dropped ledger response.
+    previous["last_request"] = last_drift_fit(logs)
     state = agents.run(bundle, frame, raw, previous, history)
     if state["calls"]:
         state["bulletin_call"] = state["calls"][-1]
@@ -202,5 +205,8 @@ if __name__ == "__main__":
     try:
         execute(store, args.mode, now)
     except Exception as exc:
-        store.log(now, pipeline_failure=dict(mode=args.mode, error=type(exc).__name__))
+        try:
+            store.log(now, pipeline_failure=dict(mode=args.mode, error=type(exc).__name__))
+        except Exception as log_error:
+            print(f"::warning::Failure log unavailable ({type(log_error).__name__})")
         raise

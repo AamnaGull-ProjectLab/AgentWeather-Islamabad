@@ -2,13 +2,24 @@
 
 import json
 import os
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import joblib
 import pandas as pd
+from requests.exceptions import ConnectionError, SSLError, Timeout
 
 NAME = "islamabad_hourly"
+
+
+def last_drift_fit(logs):
+    """Use the latest completed drift fit, independent of daily fits or requests."""
+    training = logs.loc[logs.category == "training", "payload"]
+    for stamp, payload in training.sort_index(ascending=False).items():
+        if json.loads(payload).get("reason") == "drift":
+            return str(stamp.floor("h"))
+    return ""
 
 
 class Store:
@@ -56,7 +67,41 @@ class Store:
             ],
             index=[stamp] * len(records),
         )
-        self.put("ledger", frame)
+        # A lost response may follow a successful commit. Reconcile before
+        # resending, always retaining the same (utc_ms, category) keys.
+        key = pd.Timestamp(stamp).floor("ms")
+        for delay in (5, 20, 0):
+            try:
+                self.put("ledger", frame)
+                return
+            except SSLError:
+                raise
+            except (ConnectionError, Timeout) as exc:
+                print(f"::warning::Ledger {type(exc).__name__}, checking receipt", flush=True)
+                if delay:
+                    time.sleep(delay)
+                try:
+                    saved = self.read("ledger")
+                except SSLError:
+                    raise
+                except (ConnectionError, Timeout):
+                    if not delay:
+                        raise
+                    continue
+                rows = saved.loc[saved.index == key]
+                received = dict(zip(rows.category, rows.payload))
+                pending = []
+                for category, payload in zip(frame.category, frame.payload):
+                    if category not in received:
+                        pending.append(category)
+                    elif received[category] != payload:
+                        raise RuntimeError("Conflicting ledger record at same key") from exc
+                if not pending:
+                    print("Ledger commit confirmed by read-back", flush=True)
+                    return
+                if not delay:
+                    raise
+                frame = frame.loc[frame.category.isin(pending)].copy()
 
     def load(self):
         entries = self.registry.get_models(NAME)
