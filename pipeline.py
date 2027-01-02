@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -95,8 +96,14 @@ def execute(store, mode, now):
         raw = store.read("raw")
     else:
         raw, issues = ingest(store, now, bootstrap, logs)
-    frame = store.read("features").loc[:, data.dataset(raw).columns]
-    if not frame.index.equals(raw.asfreq("h").index):
+    columns = data.dataset(raw).columns
+    for wait in (0, 10, 30):
+        if wait:
+            time.sleep(wait)
+        frame = store.read("features").loc[:, columns]
+        if frame.index.equals(raw.asfreq("h").index):
+            break
+    else:
         raise RuntimeError("Feature Store has not materialized latest observations")
     bundle = store.load()
     if mode == "train":
@@ -155,7 +162,7 @@ def execute(store, mode, now):
     )
     result = dict(
         mode="Scheduled forecast",
-        run_event=os.getenv("GITHUB_EVENT_NAME", "local"),
+        run_event="watchdog" if os.getenv("WATCHDOG") == "true" else os.getenv("GITHUB_EVENT_NAME", "local"),
         run_number=os.getenv("GITHUB_RUN_NUMBER", ""),
         diagnostics=issues,
         observation=raw.attrs.get("observation"),
@@ -182,7 +189,17 @@ def execute(store, mode, now):
                 ).raise_for_status()
             except requests.RequestException:
                 store.log(now, notification="webhook failed")
-        _, updated = fit(store, pd.Timestamp.now(tz="UTC"), frame, raw, bundle, "drift")
+        try:
+            _, updated = fit(store, pd.Timestamp.now(tz="UTC"), frame, raw, bundle, "drift")
+        except Exception:
+            # The ledger already contains this complete forecast. Retain it
+            # even if the subsequent fit or its registry write fails.
+            result["training_action"] = "Drift training or its persistence failed. Check Actions."
+            Path("latest.json").write_text(json.dumps(result, allow_nan=False), encoding="utf8")
+            if output := os.getenv("GITHUB_OUTPUT"):
+                with open(output, "a") as f:
+                    print("snapshot=ready", file=f)
+            raise
         result["training_action"] = "Drift training completed. Promoted outputs: " + (
             ", ".join(updated["promoted"]) or "none"
         )
@@ -200,11 +217,22 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=["bootstrap", "hourly", "train"])
     args = parser.parse_args()
-    store = Store()
+    store = None
     now = pd.Timestamp.now(tz="UTC")
     try:
+        store = Store()
+        now = pd.Timestamp.now(tz="UTC")
         execute(store, args.mode, now)
     except Exception as exc:
+        # Only emit the class and project frame, never request URLs or keys.
+        import traceback
+        frames = [f for f in traceback.extract_tb(exc.__traceback__)
+                  if Path(f.filename).parent in (Path.cwd(), Path.cwd() / "weather")]
+        where = frames[-1] if frames else None
+        location = f"{Path(where.filename).name} {where.name} line {where.lineno}" if where else "startup"
+        print(f"::error::{args.mode} {type(exc).__name__} in {location}", flush=True)
+        if store is None:
+            raise
         try:
             store.log(now, pipeline_failure=dict(mode=args.mode, error=type(exc).__name__))
         except Exception as log_error:

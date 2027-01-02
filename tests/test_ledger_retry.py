@@ -70,3 +70,18 @@ def test_cooldown_requires_completed_drift_fit():
     )
     assert last_drift_fit(logs.iloc[:2]) == ""
     assert last_drift_fit(logs) == "2026-12-28 07:00:00+00:00"
+
+
+def test_hdfs_read_error_reconciles_missing_commit(store):
+    store.put.side_effect = [OSError("Generic HdfsObjectStore error Failed to read 1690 bytes"), None]
+    store.read.return_value = pd.DataFrame(columns=["category", "payload"])
+    store.log(stamp, training={"reason": "daily"})
+    assert store.put.call_count == 2
+    assert store.read.call_count == 1
+
+
+def test_permanent_os_error_not_retried(store):
+    store.put.side_effect = PermissionError()
+    with pytest.raises(PermissionError):
+        store.log(stamp, training={})
+    assert store.put.call_count == 1

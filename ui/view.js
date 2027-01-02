@@ -59,7 +59,7 @@ $("mode").textContent = data.replay
   ? "Historical replay"
   : Date.now() - issued > 7200000
     ? "Update overdue"
-    : data.run_event === "schedule"
+    : ["schedule", "watchdog"].includes(data.run_event)
       ? "Automatic update"
       : data.run_event === "workflow_dispatch"
         ? "Manual update"
@@ -342,6 +342,8 @@ function models() {
       table(keys.map((k) => ({ output: k, ...data.shap[k] }))) +
       "<h3>Validation results</h3>" +
       table(data.validation.scores) +
+      (data.validation.excluded?.length
+        ? "<h3>Excluded fits</h3>" + table(data.validation.excluded) : "") +
       (data.test ? "<h3>Held-out day</h3>" + table(data.test) : ""),
   );
 }

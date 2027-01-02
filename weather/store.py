@@ -22,6 +22,26 @@ def last_drift_fit(logs):
     return ""
 
 
+def transient(exc):
+    if isinstance(exc, SSLError):
+        return False
+    return isinstance(exc, (ConnectionError, Timeout)) or (
+        "HdfsObjectStore" in str(exc) and "Failed to read" in str(exc)
+    )
+
+
+def retry_io(operation):
+    # Reads and keyed raw/feature merges only. Never retry registry creation.
+    for delay in (5, 20, 0):
+        try:
+            return operation()
+        except OSError as exc:
+            if not delay or not transient(exc):
+                raise
+            print(f"::warning::Retrying feature storage in {delay}s", flush=True)
+            time.sleep(delay)
+
+
 class Store:
     def __init__(self):
         import hopsworks
@@ -50,12 +70,20 @@ class Store:
     def put(self, name, df):
         data = df.copy()
         data["utc_ms"] = data.index.as_unit("ms").asi8
-        self.group(name).insert(
-            data.reset_index(drop=True), write_options={"wait_for_job": True}
-        )
+        def write():
+            self.group(name).insert(
+                data.reset_index(drop=True), write_options={"wait_for_job": True}
+            )
+
+        if name == "ledger":
+            write()
+        else:
+            retry_io(write)
 
     def read(self, name):
-        data = self.fs.get_feature_group(name="isb_" + name, version=1).read()
+        data = retry_io(
+            lambda: self.fs.get_feature_group(name="isb_" + name, version=1).read()
+        )
         data.index = pd.to_datetime(data.pop("utc_ms"), unit="ms", utc=True)
         return data.sort_index()
 
@@ -76,7 +104,9 @@ class Store:
                 return
             except SSLError:
                 raise
-            except (ConnectionError, Timeout) as exc:
+            except OSError as exc:
+                if not transient(exc):
+                    raise
                 print(f"::warning::Ledger {type(exc).__name__}, checking receipt", flush=True)
                 if delay:
                     time.sleep(delay)
@@ -84,8 +114,8 @@ class Store:
                     saved = self.read("ledger")
                 except SSLError:
                     raise
-                except (ConnectionError, Timeout):
-                    if not delay:
+                except OSError as read_error:
+                    if not transient(read_error) or not delay:
                         raise
                     continue
                 rows = saved.loc[saved.index == key]

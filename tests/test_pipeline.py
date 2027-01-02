@@ -299,7 +299,8 @@ def test_reported_station_delay(raw, monkeypatch):
         data.air_reading(lambda: now)
 
 
-def test_cloud_hourly_roundtrip(raw, tmp_path, monkeypatch):
+@pytest.mark.parametrize("fail_fit", [False, True])
+def test_cloud_hourly_roundtrip(raw, tmp_path, monkeypatch, fail_fit):
     import pipeline
     from weather import analytics
 
@@ -343,7 +344,21 @@ def test_cloud_hourly_roundtrip(raw, tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "step.md"))
     monkeypatch.setattr(analytics, "explain", lambda *a: {})
     store = Memory()
-    pipeline.execute(store, "hourly", now)
+    if fail_fit:
+        monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
+        monkeypatch.setattr(agents, "drift", lambda *a: [
+            dict(metric="temperature", kind="data", score=.8, threshold=.45)
+        ])
+
+        def fail(*args):
+            raise RuntimeError("training unavailable")
+
+        monkeypatch.setattr(pipeline, "fit", fail)
+        with pytest.raises(RuntimeError, match="training unavailable"):
+            pipeline.execute(store, "hourly", now)
+        assert "snapshot=ready" in (tmp_path / "out").read_text()
+    else:
+        pipeline.execute(store, "hourly", now)
     exported = json.loads((tmp_path / "latest.json").read_text())
     assert exported["observation"] == current.attrs["observation"]
     assert exported["diagnostics"] == ["AQICN fallback: test"]
@@ -351,3 +366,27 @@ def test_cloud_hourly_roundtrip(raw, tmp_path, monkeypatch):
     assert exported["state"]["report_status"] == "disabled"
     assert store.d["features"].temperature.iloc[-1] == 12.3
     assert store.d["features"].target_temperature.iloc[-25] == raw.temperature.iloc[-1]
+
+
+def test_sarimax_alternate_optimizer(monkeypatch):
+    from unittest.mock import Mock
+    fit = Mock()
+    monkeypatch.setattr(models, "SARIMAX", fit)
+    fit.return_value.fit.side_effect = [
+        Mock(mle_retvals={"converged": False}),
+        Mock(mle_retvals={"converged": True}, params=np.array([2., 3., 4.])),
+    ]
+    coef = models.stable_regression("humidity", np.ones((10, 1)), np.ones((10, 2)))
+    assert coef.tolist() == [[2., 3.]]
+    assert fit.return_value.fit.call_args.kwargs["method"] == "powell"
+
+
+def test_humidity_failure_is_local(monkeypatch):
+    from unittest.mock import Mock
+    fit = Mock()
+    monkeypatch.setattr(models, "SARIMAX", fit)
+    fit.return_value.fit.return_value.mle_retvals = {"converged": False}
+    cols = ["humidity", "clock_sin", "clock_cos", "year_sin", "year_cos"]
+    options = models.fit_models("humidity", cols, np.ones((10, 1, 5)),
+                                np.ones((10, len(data.OUTPUT))), object())
+    assert set(options) == {"forest", "blend", "naive", "lstm"}

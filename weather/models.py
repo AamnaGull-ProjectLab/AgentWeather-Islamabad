@@ -80,6 +80,25 @@ def components(metric, columns):
     return [columns.index("rain" if metric == "wet" else metric)]
 
 
+def stable_regression(metric, z, exog):
+    coefficients = []
+    for series in z.T:
+        for method in ("lbfgs", "powell"):
+            try:
+                result = SARIMAX(
+                    series, exog, order=(1, 0, 0), enforce_stationarity=True
+                ).fit(method=method, disp=False, maxiter=100)
+                if result.mle_retvals["converged"] and np.isfinite(result.params).all():
+                    coefficients.append(result.params[:exog.shape[1]])
+                    break
+            except (np.linalg.LinAlgError, FloatingPointError):
+                pass
+            print(f"::warning::SARIMAX {metric} failed with {method}", flush=True)
+        else:
+            return None
+    return np.array(coefficients)
+
+
 def fit_models(metric, columns, x, y, network):
     indices = components(metric, columns)
     target = y[:, OUTPUT.index(metric)]
@@ -94,20 +113,14 @@ def fit_models(metric, columns, x, y, network):
         columns.index(k) for k in ("clock_sin", "clock_cos", "year_sin", "year_cos")
     ]
     exog = np.column_stack([np.ones(len(x)), x[:, -1, idx]])
-    coefs = []
-    for series in z.T:
-        result = SARIMAX(series, exog, order=(1, 0, 0), enforce_stationarity=True).fit(
-            disp=False, maxiter=100
-        )
-        if not result.mle_retvals["converged"]:
-            raise RuntimeError(f"SARIMAX did not converge for {metric}")
-        coefs.append(result.params[: exog.shape[1]])
+    coefs = stable_regression(metric, z, exog)
     candidates = {
         "naive": indices,
-        "sarimax": (idx, np.array(coefs)),
         "forest": forest,
         "lstm": network,
     }
+    if coefs is not None:
+        candidates["sarimax"] = (idx, coefs)
     if metric in ("temperature", "humidity", "uv"):
         candidates["blend"] = (forest, indices[0])
     return candidates
@@ -163,9 +176,11 @@ def train(frame, incumbent=None, *, original_replay=False):
             "Training feature schema changed. Check feature order before promotion."
         )
     network = neural(x, y)
-    rows, selected = [], {}
+    rows, selected, excluded = [], {}, []
     for j, metric in enumerate(OUTPUT):
         candidates = fit_models(metric, columns, x, y, network)
+        if "sarimax" not in candidates:
+            excluded.append(dict(metric=metric, family="sarimax", reason="fit failed"))
         if original_replay and metric != "temperature":
             candidates.pop("blend", None)
         errors = {}
@@ -189,7 +204,7 @@ def train(frame, incumbent=None, *, original_replay=False):
                 trained=str(frame.index[-1]),
             )
         print(metric, selected[metric]["family"], errors, flush=True)
-    return selected, dict(scores=rows, split=cut, n_train=len(x), n_validation=len(val))
+    return selected, dict(scores=rows, excluded=excluded, split=cut, n_train=len(x), n_validation=len(val))
 
 
 def forecast(bundle, frame):
