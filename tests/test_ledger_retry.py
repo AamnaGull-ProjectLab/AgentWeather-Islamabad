@@ -85,3 +85,31 @@ def test_permanent_os_error_not_retried(store):
     with pytest.raises(PermissionError):
         store.log(stamp, training={})
     assert store.put.call_count == 1
+
+
+def test_wrapped_query_timeout_has_one_retry(store):
+    class FlightTimedOutError(Exception):
+        pass
+
+    wrapped = RuntimeError("Could not read data using Hopsworks Query Service")
+    wrapped.__cause__ = FlightTimedOutError("Deadline Exceeded")
+    store.fs = Mock()
+    read = store.fs.get_feature_group.return_value.read
+    read.side_effect = [wrapped, pd.DataFrame({"utc_ms": [0], "temperature": [11.]})]
+    result = Store.read(store, "raw")
+    assert result.temperature.iloc[0] == 11
+    assert read.call_count == 2
+    read.reset_mock()
+    read.side_effect = wrapped
+    with pytest.raises(RuntimeError):
+        Store.read(store, "features")
+    assert read.call_count == 2
+
+
+def test_query_permission_error_does_not_retry(store):
+    store.fs = Mock()
+    read = store.fs.get_feature_group.return_value.read
+    read.side_effect = PermissionError()
+    with pytest.raises(PermissionError):
+        Store.read(store, "ledger")
+    assert read.call_count == 1

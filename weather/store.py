@@ -42,6 +42,17 @@ def retry_io(operation):
             time.sleep(delay)
 
 
+def query_timeout(exc):
+    # HSFS wraps FlightTimedOutError in a generic FeatureStoreException.
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if type(exc).__name__ == "FlightTimedOutError":
+            return True
+        exc = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
+    return False
+
+
 class Store:
     def __init__(self):
         import hopsworks
@@ -81,9 +92,18 @@ class Store:
             retry_io(write)
 
     def read(self, name):
-        data = retry_io(
-            lambda: self.fs.get_feature_group(name="isb_" + name, version=1).read()
-        )
+        def fetch():
+            return self.fs.get_feature_group(name="isb_" + name, version=1).read()
+
+        try:
+            data = retry_io(fetch)
+        except Exception as exc:
+            if not query_timeout(exc):
+                raise
+            # A query may already have waited several minutes. Retry once only.
+            print(f"::warning::Query timeout on isb_{name}. Retrying once.", flush=True)
+            time.sleep(10)
+            data = fetch()
         data.index = pd.to_datetime(data.pop("utc_ms"), unit="ms", utc=True)
         return data.sort_index()
 

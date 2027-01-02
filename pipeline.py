@@ -70,7 +70,7 @@ def ingest(store, now, bootstrap, logs=None):
     )
     print("Ingested", len(delta), "hours", issues, flush=True)
     raw.attrs["observation"] = observation
-    return raw, issues
+    return raw, frame, issues
 
 
 def fit(store, stamp, frame, raw, previous, reason):
@@ -98,17 +98,22 @@ def execute(store, mode, now):
     logs = None if bootstrap or mode == "train" else store.read("ledger")
     if mode == "train":
         raw = store.read("raw")
+        columns = data.dataset(raw).columns
+        for wait in (0, 10, 30):
+            if wait:
+                time.sleep(wait)
+            frame = store.read("features").loc[:, columns]
+            if frame.index.equals(raw.asfreq("h").index):
+                break
+        else:
+            raise RuntimeError("Feature Store has not materialized latest observations")
     else:
-        raw, issues = ingest(store, now, bootstrap, logs)
-    columns = data.dataset(raw).columns
-    for wait in (0, 10, 30):
-        if wait:
-            time.sleep(wait)
-        frame = store.read("features").loc[:, columns]
-        if frame.index.equals(raw.asfreq("h").index):
-            break
-    else:
-        raise RuntimeError("Feature Store has not materialized latest observations")
+        # Both writes and the ingestion log must succeed before inference.
+        # Reuse the complete frame built from stored history and new observations.
+        raw, frame, issues = ingest(store, now, bootstrap, logs)
+        if not frame.index.equals(raw.asfreq("h").index):
+            raise RuntimeError("Ingested features do not match the hourly grid")
+        print("Using features from this ingestion", flush=True)
     bundle = store.load()
     if mode == "train":
         fit(store, now, frame, raw, bundle, "daily")

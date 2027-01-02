@@ -328,6 +328,7 @@ def test_cloud_hourly_roundtrip(raw, tmp_path, monkeypatch, fail_fit):
             self.d[key] = rows[~rows.index.duplicated(keep="last")]
 
         def read(self, key):
+            assert key != "features", "Hourly forecast must not re-query the feature table"
             return self.d[key]
 
         def load(self):
@@ -390,3 +391,18 @@ def test_humidity_failure_is_local(monkeypatch):
     options = models.fit_models("humidity", cols, np.ones((10, 1, 5)),
                                 np.ones((10, len(data.OUTPUT))), object())
     assert set(options) == {"forest", "blend", "naive", "lstm"}
+
+
+def test_daily_training_still_reads_persisted_features(raw, monkeypatch):
+    from unittest.mock import Mock
+    import pipeline
+
+    frame = data.dataset(raw)
+    store = Mock()
+    store.read.side_effect = {"raw": raw, "features": frame}.__getitem__
+    fit = Mock()
+    monkeypatch.setattr(pipeline, "fit", fit)
+    pipeline.execute(store, "train", raw.index[-1])
+    assert [c.args[0] for c in store.read.call_args_list] == ["raw", "features"]
+    pd.testing.assert_frame_equal(fit.call_args.args[2], frame)
+    assert fit.call_args.args[-1] == "daily"
