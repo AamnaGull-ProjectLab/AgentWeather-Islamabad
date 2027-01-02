@@ -1,5 +1,36 @@
 # Islamabad · 24-hour weather and air-quality forecasting
 
+## Cloud evaluation · 28 December 2026
+
+[Run 14](https://github.com/AamnaGull-ProjectLab/AgentWeather-Islamabad/actions/runs/52321337176) published the [20:00 PKT forecast](https://github.com/AamnaGull-ProjectLab/AgentWeather-Islamabad/blob/38b0e80/latest.json). The forecast covered 21:00 on 28 December through 20:00 on 29 December. OpenWeather reported 9.82 °C at 20:04. The model predicted 10.31 °C for 21:00. These timestamps differ, so their difference cannot measure forecast error. The AQICN reading was 454 minutes old and the station search found no fresh replacement. CAMS via Open-Meteo provided the AQI input.
+
+### Validation of the models used for this forecast
+
+The last completed evaluation available at forecast time used 6,954 training windows and 1,745 validation windows. All eight incumbent models reduced validation RMSE against the 24-hour persistence baseline. The table uses the incumbent row for each output. The [complete comparison](results/run14_validation.csv) includes each candidate. The validation set informed model selection. Live accuracy still requires matching predictions with later observations.
+
+| Output | Family | Baseline RMSE | Model RMSE | Reduction | MAE | R² |
+|---|---|---:|---:|---:|---:|---:|
+| temperature | blend | 1.311 | 1.292 | 1.5% | 0.958 | 0.935 |
+| humidity | blend | 10.223 | 9.678 | 5.3% | 7.406 | 0.546 |
+| rain | forest | 0.694 | 0.491 | 29.2% | 0.142 | -0.014 |
+| wind | sarimax | 3.626 | 2.775 | 23.5% | 2.199 | 0.116 |
+| bearing | sarimax | 64.133 | 58.231 | 9.2% | 42.018 | 0.158 |
+| aqi | sarimax | 21.273 | 20.166 | 5.2% | 16.580 | 0.518 |
+| uv | blend | 0.283 | 0.264 | 6.7% | 0.093 | 0.949 |
+| wet | sarimax | 0.333 | 0.274 | 17.6% | 0.191 | -0.145 |
+
+Rain is hourly millimetres, wet is rain probability on a 0–1 scale, and bearing is wind direction in degrees. A small temperature gain is sensitive to changing weather. An improvement over persistence can coexist with a low R².
+
+### Agents and operational reliability
+
+- The forecast agent produced 24 distinct target hours for each of eight outputs. Two alert rules fired, for high AQI and high humidity. The report agent reused the earlier bulletin. Its saved Groq call succeeded in 487 ms. The recent log also retained one failed HTTP call. Reusing a bulletin can leave earlier figures visible, so hourly cards take precedence.
+- In [hourly alert validation](results/run14_alerts.csv), AQI caught 193 of 429 high hours with 239 warnings (80.8% precision, 45.0% recall). Humidity caught 15 of 82 with 45 warnings (33.3% precision, 18.3% recall). The one heavy rain hour was missed. No positive heat, UV or wind hours were available to estimate recall. The alerts are experimental.
+- Temperature data drift reached 0.7525 against a 0.45 threshold. Retraining finished and promoted models for rain, AQI and rain probability. Temperature retained its incumbent. The new models apply after this forecast. All eight model-error checks had zero mature same-version matches. The 24-match requirement prevents an unsupported drift conclusion.
+- Scheduled hourly runs 9 and 11 and daily run 10 succeeded. There were multi-hour gaps between scheduled starts. The pipeline backfills missed input hours but cannot recreate an on-time forecast. Scheduled run 12 lost its Hopsworks connection during ledger commit. The revised writer checks for an existing receipt before retrying and the cooldown follows completed drift fits. Recovery was tested with simulated disconnections. Run 14 confirms the complete retraining path, without establishing whether a disconnect occurred again.
+- During the deployment check, Streamlit still showed 27 December while GitHub held run 14. The updated viewer polls the public snapshot, validates the hourly grid and retains the newest complete copy. Refreshing an open page cannot compensate for a missed workflow.
+
+The following sections document the original historical replay and earlier cloud checks. Each uses its own evaluation period.
+
 ## Data and question
 
 Can yesterday's same-hour value be improved with locally available history? The fixed sample contains 8,496 consecutive UTC hours from 1 January to 20 December 2026 inclusive. The last 24 are reserved for one final forecast. The dashboard labels times in Asia/Karachi. The replay forecasts 05:00 PKT on 20 December to 04:00 on 21 December from a 04:00 PKT issue time.
@@ -63,7 +94,7 @@ The registry receives a versioned bundle containing only per-output winners. An 
 1. Forecast emits 24 × 8 entries with issue, target, lead, value, family and version. The feature store ledger saves JSON batches keyed by time and category. Only the most recent state is restored for report reuse and cooldown.
 2. Alert applies inclusive thresholds of AQI 151, temperature 40 °C, rain 10 mm/h, humidity 90%, UV 8 and wind 50 km/h. These are illustrative project rules. Advisory wording draws on [AirNow](https://smoke.airnow.gov/aqi/action-days/) and [WHO UV guidance](https://www.who.int/news-room/questions-and-answers/item/radiation-the-ultraviolet-%28uv%29-index). Public, sensitive-group and worker messages remain deterministic.
 3. Report writes a bulletin once per Pakistan calendar day and when a new hazard category appears. Optional Groq generation rewrites a numeric summary. The ledger stores prompt, response or error class, latency and status. A disabled key or failed call returns the deterministic bulletin. The replay made zero remote calls. A simulated timeout passed the fallback test. See the operational check below for the first successful Groq call. Long-term reliability and factual fidelity remain unmeasured.
-4. Drift compares the latest 168 feature hours against a subsample of training values using the two-sample KS statistic. A value over 0.45 requests retraining. Temperature and AQI crossed in replay at 0.776 and 0.552. Seasonal differences can trigger warnings even when accuracy is stable. The model check compares RMSE from at least 24 matured, same-version, full-lead forecasts in the previous 72 hours to validation RMSE. A ratio above 1.5 requests fit. A 12-hour cooldown limits repeats. The replay had no mature ledger, so model drift was tested with injected errors. A simulated hourly execution reached the retraining handler. External notification and registry promotion still need live verification.
+4. Drift compares the latest 168 feature hours against a subsample of training values using the two-sample KS statistic. A value over 0.45 requests retraining. Temperature and AQI crossed in replay at 0.776 and 0.552. Seasonal differences can trigger warnings even when accuracy is stable. The model check compares RMSE from at least 24 matured, same-version, full-lead forecasts in the previous 72 hours to validation RMSE. A ratio above 1.5 requests fit. A 12-hour cooldown limits repeats. The replay had no mature ledger, so model drift was tested with injected errors. A simulated hourly execution reached the retraining handler. The live check below covers registry promotion. External webhook delivery remains unverified.
 
 Validation was challenging for alerts. Of 184 AQI alerts, 127 matched 362 actual high hours (69.0% precision, 35.1% recall). Humidity caught 1 of 68 hours with 10 alerts. The only heavy rain hour was missed. Heat, wind and UV had no positive hours in validation, so recall is unknown. These results are inadequate for public warnings. Test event classifiers and calibrate thresholds on a development period before evaluating on a new season.
 
@@ -99,4 +130,4 @@ The update trims credentials and distinguishes transport, timestamp, provider an
 
 A focused retrospective comparison added equal-weight forest and persistence candidates for humidity and UV to future cloud fits. In the original sample, humidity validation RMSE improved from 9.9486 to 9.3145, UV from 0.3032 to 0.2877. On the previously inspected last day humidity improved against persistence from 10.9564 to 10.0443, while UV worsened from 0.4823 to 0.5816. This follow-up is exploratory. The original replay preserves its original candidate set. Cloud promotion still requires a validation improvement over both the baseline and incumbent.
 
-The SDK pin now matches the observed 5.2.5 Hopsworks backend. The revised live paths, automatic hourly and daily runs, and any configured webhook need confirmation after deployment. Repeated same-hour forecasts count once per target in drift evaluation. The workflow currently reads the full ledger, so bounded queries and retention controls will be needed for long deployments.
+The SDK pin now matches the observed 5.2.5 Hopsworks backend. The run history below records the subsequent cloud checks. Repeated same-hour forecasts count once per target in drift evaluation. The workflow currently reads the full ledger, so bounded queries and retention controls will be needed for long deployments.

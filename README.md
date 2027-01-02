@@ -4,6 +4,13 @@
 
 This project predicts six weather and air-quality categories at 33.69° N, 73.04° E. A run issues 24 rows with eight numeric outputs. See the [technical report](REPORT.md) for the validation results and limitations.
 
+## Evaluation guide
+
+- [Run 14](https://github.com/AamnaGull-ProjectLab/AgentWeather-Islamabad/actions/runs/52321337176) completed on 28 December 2026. It published 192 forecast values, flagged high AQI and humidity, and completed drift-triggered training. Rainfall, AQI and rain probability received new models for subsequent forecasts.
+- **Overview** separates the latest OpenWeather reading from the selected forecast hour. Check the issue date and source details before interpreting a value. CAMS indicates a gridded air estimate.
+- **Agents** shows the four LangGraph nodes, their code, alerts, LLM call history and drift decisions. **Explore data** and **Models and SHAP** show historical patterns, model scores and explanations.
+- [Run 14 validation data](results/run14_validation.csv) and [alert results](results/run14_alerts.csv) preserve the evaluation behind that forecast. The live snapshot changes on each successful publication.
+
 ## Open the dashboard
 
 Use Python 3.12. From this directory on Windows, run the following commands in PowerShell.
@@ -14,7 +21,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-The viewer reads latest.json when present and otherwise uses example.json. For a quick offline look, the distribution also includes Islamabad_Dashboard.html in the repository root.
+The Streamlit viewer checks the public main branch every five minutes while open. It compares complete forecasts by issue time and run number, keeps the newest available session or bundled copy when a fetch fails, and labels the historical example if none is available. A viewer refresh does not run the model. Forks should update the URL in snapshot.py. For a quick offline look, the distribution also includes Islamabad_Dashboard.html in the repository root.
 
 ## Reproduce training
 
@@ -36,7 +43,7 @@ The replay uses sample/islamabad.csv.gz, fits the candidates, writes the local c
 3. Under GitHub Settings → Secrets and variables → Actions, add repository secrets HOPSWORKS_PROJECT, HOPSWORKS_API_KEY, OPENWEATHER_KEY, AQICN_TOKEN and GROQ_API_KEY. Add TEAM_WEBHOOK for a team endpoint accepting a JSON text field. Without it drift warnings stay in Actions and the dashboard. Use the optional variable HOPSWORKS_HOST for a custom host. Never put keys in Git, reports or chat.
 4. In Actions → Islamabad weather → Run workflow, choose bootstrap once. Check for isb_raw, isb_features and isb_ledger version 1, model islamabad_hourly and a new latest.json. Confirm source attribution in the app and review ingestion fallbacks. If offline reads lag, wait for materialization and rerun. A new project needs bootstrap before hourly or train.
 5. Run hourly and train manually. Verify 192 forecast entries, separate baseline and candidate logs, the report and model promotion decisions. Check any provider failures. Then set the Actions repository variable WEATHER_ENABLED to true. Hourly ingestion is scheduled at minute 22 UTC. Daily training is scheduled for 19:48 UTC (00:48 PKT). Check account quotas. Scheduled runs may start late.
-6. Deploy main / app.py on [Streamlit Community Cloud](https://share.streamlit.io/) using Python 3.12. The app uses requirements.txt only. Copy the public URL to the top of this README. Open it in a signed-out browser, verify fresh timestamps, then submit only the repository URL. Keep making meaningful commits on actual workdays. Automated snapshot commits document refreshes separately.
+6. Deploy main / app.py on [Streamlit Community Cloud](https://share.streamlit.io/) using Python 3.12. The app uses requirements.txt only. Check the forecast cycle and run number against the latest successful hourly publication. If the old interface persists, verify the app tracks main and app.py, then reboot it.
 
 For local cloud runs install `python -m pip install "hopsworks[python]==5.2.5"` with the training environment, export the same secrets and run `python pipeline.py bootstrap`, `python pipeline.py hourly` or `python pipeline.py train`. These commands write to the configured project.
 

@@ -29,13 +29,13 @@ def source_map():
     )
 
 
-def render():
-    live = ROOT / "latest.json"
-    data = json.loads(
-        (live if live.exists() else ROOT / "example.json").read_text(encoding="utf-8")
-    )
+def render(snapshot=None):
+    if snapshot is None:
+        from snapshot import bundled
+        snapshot = bundled()
+    data = dict(snapshot) if snapshot else json.loads((ROOT / "example.json").read_bytes())
     data["code"] = source_map()
-    data["replay"] = not live.exists()
+    data["replay"] = snapshot is None
     ui = ROOT / "ui"
     template = (ui / "index.html").read_text(encoding="utf-8")
     photo = base64.b64encode((ui / "margalla.jpg").read_bytes()).decode()

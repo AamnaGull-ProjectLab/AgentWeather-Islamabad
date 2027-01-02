@@ -54,7 +54,7 @@ if (data.replay) {
 }
 $("stamp").textContent = "Forecast cycle · " +
   local(issued, { ...dateOptions, hour: "2-digit", minute: "2-digit" }) +
-  " PKT";
+  " PKT" + (data.run_number ? " · Run #" + data.run_number : "");
 $("mode").textContent = data.replay
   ? "Historical replay"
   : Date.now() - issued > 7200000
@@ -72,7 +72,9 @@ const logs = state.calls.length
   : state.bulletin_call
     ? [state.bulletin_call]
     : [];
-const reportText = escapeText(state.report)
+const reportText = (state.actions.some(x => x.includes("reused"))
+  ? "<small>Earlier bulletin · see hourly cards for updated values</small><br>"
+  : "") + escapeText(state.report)
   .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
   .replace(/\n+/g, "<br>");
 const sourceNotes = (data.diagnostics || []).map(escapeText);
@@ -168,7 +170,7 @@ function update() {
   $("hero").innerHTML =
     `<div><small>Model forecast · ${local(times[index], { weekday: "long", day: "numeric", month: "short" })} &nbsp; · &nbsp; ${hour(index)} PKT</small><br><strong>${temps[index].toFixed(1)}°</strong></div><div><h2>${Math.round(at("wet"))}% chance of rain</h2><div class="row"><span class="pill">H &nbsp;${Math.max(...temps).toFixed(1)}°</span><span class="pill">L &nbsp;${Math.min(...temps).toFixed(1)}°</span><span class="pill">${at("rain").toFixed(2)} mm</span></div></div>`;
   $("air").innerHTML =
-    `<div class="between"><h2>Air quality</h2><small>${hour(index)} PKT</small></div><div class="between"><div><strong>${Math.round(a)}</strong> US AQI</div><span class="pill ${risk ? "warn" : ""}">${risk ? "High AQI" : "Below alert level"}</span></div>${chart(
+    `<div class="between"><h2>AQI forecast</h2><small>${hour(index)} PKT</small></div><div class="between"><div><strong>${Math.round(a)}</strong> US AQI</div><span class="pill ${risk ? "warn" : ""}">${risk ? "High AQI" : "Below alert level"}</span></div>${chart(
       aq,
       times.map((_, i) => hour(i)),
       true,
@@ -336,7 +338,7 @@ function models() {
     "Model performance",
     "<p>Validation · " +
       data.validation.n_validation +
-      " hours. Lower RMSE and MAE are better. Wet is scored on a 0–1 scale.</p><h3>First hour · grouped SHAP contributions</h3>" +
+      " hours. Lower RMSE and MAE are better. Wet is scored on a 0–1 scale. Scores describe the models used for this forecast. Any promotions made afterwards apply to subsequent forecasts.</p><h3>First hour · grouped SHAP contributions</h3>" +
       table(keys.map((k) => ({ output: k, ...data.shap[k] }))) +
       "<h3>Validation results</h3>" +
       table(data.validation.scores) +
@@ -402,6 +404,11 @@ if (data.sources) {
     air +
     (data.run_number ? " · Run #" + escapeText(data.run_number) : "") +
     '</small><button id="details">Source details ›</button></div>';
+  if (air === "CAMS" && !data.replay) {
+    const notice = document.createElement("small");
+    notice.textContent = "AQI input · CAMS estimate via Open-Meteo. See source details for station status.";
+    $("status").appendChild(notice);
+  }
   $("details").onclick = settings;
 }
 const nav = [
