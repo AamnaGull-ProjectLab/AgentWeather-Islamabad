@@ -22,12 +22,18 @@ def main():
     if not path.exists():
         path.parent.mkdir(exist_ok=True)
         data.archive("2026-01-01", "2026-12-20").to_csv(path)
+    result = build(cache, path, reuse=args.reuse)
+    Path("example.json").write_text(json.dumps(result, allow_nan=False, indent=2))
+    print(result["state"]["report"])
+
+
+def build(cache, path, *, reuse=False):
     full = pd.read_csv(path, index_col=0, parse_dates=True)
     raw = full.iloc[:-24]
     eda = analytics.explore(raw)
     frame = data.dataset(raw)
     model = cache / "fit.pkl"
-    if args.reuse:
+    if reuse:
         bundle, validation = joblib.load(model)
     else:
         bundle, validation = models.train(frame, original_replay=True)
@@ -45,8 +51,7 @@ def main():
         test=evaluation.holdout(bundle, frame, full),
         shap=analytics.explain(bundle, frame),
     )
-    Path("example.json").write_text(json.dumps(result, allow_nan=False, indent=2))
-    print(state["report"])
+    return result
 
 
 if __name__ == "__main__":

@@ -1,10 +1,14 @@
 """One scheduler entry point. Bootstrap once, then run hourly and daily."""
 
-import argparse
 import json
 import os
 import time
 from pathlib import Path
+
+# Resolve the no-dependency demo before importing the ML and cloud modules.
+if __name__ == "__main__":
+    from run_mode import parse_run
+    args = parse_run()
 
 import pandas as pd
 
@@ -214,9 +218,6 @@ def execute(store, mode, now):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["bootstrap", "hourly", "train"])
-    args = parser.parse_args()
     store = None
     now = pd.Timestamp.now(tz="UTC")
     try:

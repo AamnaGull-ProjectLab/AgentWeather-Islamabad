@@ -4,6 +4,15 @@
 
 This project predicts six weather and air-quality categories at 33.69° N, 73.04° E. A run issues 24 rows with eight numeric outputs. See the [technical report](REPORT.md) for the validation results and limitations.
 
+## Evaluate without API keys
+
+From the repository root, run `python pipeline.py demo` with Python 3.12. Open `.cache/demo/dashboard.html` or inspect `.cache/demo/forecast.json`. No credentials are needed. The demo does not publish anything, write to Hopsworks or change latest.json.
+
+- **Full replay** uses the dependencies under **Reproduce training**. It trains on the checked-in hourly sample and runs the agents with deterministic reporting. Drift requests are simulated.
+- **Saved example** runs with the Python standard library when ML packages are missing. It validates and displays 192 archived predictions and explicitly reports that no new training or inference occurred. Installing requirements.txt alone provides the dashboard dependencies.
+- **Automatic selection** applies locally to `python pipeline.py`, `hourly`, `train` and `bootstrap` without either Hopsworks setting. One missing credential is a configuration error. With both set, normal live execution is unchanged. Use `python pipeline.py hourly --live` to require credentials.
+- **GitHub Actions** requires live credentials for hourly, train and bootstrap. An evaluator running in CI should explicitly choose `python pipeline.py demo`. Authentication and service failures never switch a live run into a replay.
+
 ## Evaluation guide
 
 - [Run 14](https://github.com/AamnaGull-ProjectLab/AgentWeather-Islamabad/actions/runs/52321337176) completed on 28 December 2026. It published 192 forecast values, flagged high AQI and humidity, and completed drift-triggered training. Rainfall, AQI and rain probability received new models for subsequent forecasts.
